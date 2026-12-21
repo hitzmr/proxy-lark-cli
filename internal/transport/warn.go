@@ -77,8 +77,9 @@ func redactProxyURL(raw string) string {
 }
 
 // WarnIfProxied prints a one-time warning to w when a proxy environment variable
-// is detected and proxy is not disabled via LARK_CLI_NO_PROXY. Proxy credentials
-// are redacted. Safe to call multiple times; only the first call prints.
+// or the OS proxy configuration is detected and proxy is not disabled via
+// LARK_CLI_NO_PROXY. Proxy credentials are redacted. Safe to call multiple times;
+// only the first call prints.
 func WarnIfProxied(w io.Writer) {
 	proxyWarningOnce.Do(func() {
 		// Explicit opt-out: silence the warning without touching proxy behavior.
@@ -97,11 +98,14 @@ func WarnIfProxied(w io.Writer) {
 		if os.Getenv(EnvNoProxy) != "" {
 			return
 		}
-		key, val := DetectProxyEnv()
-		if key == "" {
+		if key, val := DetectProxyEnv(); key != "" {
+			fmt.Fprintf(w, "[lark-cli] [WARN] proxy detected: %s=%s — requests (including credentials) will transit through this proxy. Set %s=1 to disable proxy, or %s=1 to keep the proxy and silence this warning.\n",
+				key, redactProxyURL(val), EnvNoProxy, EnvNoProxyWarn)
 			return
 		}
-		fmt.Fprintf(w, "[lark-cli] [WARN] proxy detected: %s=%s — requests (including credentials) will transit through this proxy. Set %s=1 to disable proxy, or %s=1 to keep the proxy and silence this warning.\n",
-			key, redactProxyURL(val), EnvNoProxy, EnvNoProxyWarn)
+		if settings, ok := systemProxyConfig(); ok {
+			fmt.Fprintf(w, "[lark-cli] [WARN] system proxy detected: %s — requests (including credentials) will transit through this proxy. Set %s=1 to disable proxy, or %s=1 to keep the proxy and silence this warning.\n",
+				redactProxyURL(firstNonEmpty(settings.HTTPSProxy, settings.HTTPProxy)), EnvNoProxy, EnvNoProxyWarn)
+		}
 	})
 }

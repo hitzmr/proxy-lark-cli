@@ -17,9 +17,15 @@ import (
 // Precedence (highest first):
 //  1. proxy-plugin mode — force traffic through a fixed loopback proxy;
 //     FAIL-CLOSED when the plugin config exists but is invalid.
-//  2. LARK_CLI_NO_PROXY — direct egress, proxy disabled.
-//  3. http.DefaultTransport — the stdlib process-wide singleton (honors
-//     HTTP(S)_PROXY), so every client shares one connection pool / TLS cache.
+//  2. LARK_CLI_NO_PROXY — direct egress, proxy disabled (overrides the OS proxy
+//     too, so it stays the single documented opt-out).
+//  3. an explicit HTTP(S)_PROXY environment proxy — http.DefaultTransport, the
+//     stdlib process-wide singleton, honors it.
+//  4. the OS proxy (Windows WinINET LAN settings) when no env proxy is set — a
+//     clone of http.DefaultTransport with the registry-derived proxy applied.
+//  5. http.DefaultTransport unchanged — direct egress.
+//
+// Every branch shares one connection pool / TLS cache.
 //
 // The returned RoundTripper MUST NOT be mutated. Callers that need a customized
 // transport should assert to *http.Transport and Clone() it. A shared base is
@@ -35,6 +41,9 @@ func Shared() http.RoundTripper {
 	}
 	if os.Getenv(EnvNoProxy) != "" {
 		return noProxyTransport()
+	}
+	if t, ok := systemProxyTransport(); ok {
+		return t
 	}
 	return http.DefaultTransport
 }
