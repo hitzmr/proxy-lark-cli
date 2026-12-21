@@ -26,5 +26,10 @@ const (
 
 	CliProxyEnable  = "LARKSUITE_CLI_PROXY_ENABLE"
 	CliProxyAddress = "LARKSUITE_CLI_PROXY_ADDRESS"
-	CliCAPath       = "LARKSUITE_CLI_CA_PATH"
+	// CliProxyAllowedHosts widens the fixed-proxy host policy beyond loopback.
+	// It is a comma-separated host list; "*.example.com" matches subdomains. The
+	// field-staff fleet reaches the network through a corporate proxy host, and
+	// install-time provisioning writes that host here explicitly.
+	CliProxyAllowedHosts = "LARKSUITE_CLI_PROXY_ALLOWED_HOSTS"
+	CliCAPath            = "LARKSUITE_CLI_CA_PATH"
 )

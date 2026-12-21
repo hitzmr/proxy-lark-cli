@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 // Package transport owns how the CLI assembles its outbound HTTP transport: the
-// shared base RoundTripper (Shared/Fallback and the HTTP client constructors), the LARK_CLI_NO_PROXY
-// direct-egress clone, and the ~/.lark-cli/proxy_config.json proxy-plugin mode.
+// shared base RoundTripper (Shared/Fallback and the HTTP client constructors), the
+// OS system proxy (Windows WinINET LAN settings) used when no environment proxy is
+// set, the LARK_CLI_NO_PROXY direct-egress clone, and the ~/.lark-cli/proxy_config.json
+// proxy-plugin mode.
 //
 // Proxy-plugin mode forces all outbound HTTP(S) requests through a fixed loopback
 // proxy, optionally trusting an extra root CA PEM bundle for TLS-inspection
@@ -41,6 +43,10 @@ type Config struct {
 
 	// Proxy is the fixed HTTP proxy address used for all outbound requests.
 	Proxy string `json:"LARKSUITE_CLI_PROXY_ADDRESS"`
+
+	// AllowedHosts lists non-loopback proxy hosts that Proxy may point at. Each
+	// entry is an exact host or a "*.suffix" pattern for subdomains.
+	AllowedHosts []string `json:"LARKSUITE_CLI_PROXY_ALLOWED_HOSTS,omitempty"`
 
 	// CAPath points to an extra PEM bundle trusted for proxy TLS interception.
 	CAPath string `json:"LARKSUITE_CLI_CA_PATH"`
@@ -134,8 +140,9 @@ func (c *Config) Enabled() bool { return c != nil && c.Enable }
 func loadFromEnv() (*Config, bool, error) {
 	_, hasEnable := os.LookupEnv(envvars.CliProxyEnable)
 	_, hasProxy := os.LookupEnv(envvars.CliProxyAddress)
+	_, hasHosts := os.LookupEnv(envvars.CliProxyAllowedHosts)
 	_, hasCA := os.LookupEnv(envvars.CliCAPath)
-	hasAny := hasEnable || hasProxy || hasCA
+	hasAny := hasEnable || hasProxy || hasHosts || hasCA
 	if !hasAny {
 		return nil, false, nil
 	}
@@ -158,10 +165,24 @@ func applyEnvOverrides(cfg *Config) error {
 	if v, ok := os.LookupEnv(envvars.CliProxyAddress); ok {
 		cfg.Proxy = v
 	}
+	if v, ok := os.LookupEnv(envvars.CliProxyAllowedHosts); ok {
+		cfg.AllowedHosts = splitCSV(v)
+	}
 	if v, ok := os.LookupEnv(envvars.CliCAPath); ok {
 		cfg.CAPath = v
 	}
 	return nil
+}
+
+// splitCSV splits a comma-separated env value, dropping blank entries.
+func splitCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 // parseBoolEnv accepts common boolean spellings used in environment variables.
@@ -203,10 +224,13 @@ func (c *Config) proxyURL() (*url.URL, error) {
 	if u.Host == "" {
 		return nil, fmt.Errorf("invalid %s %q: missing host", envvars.CliProxyAddress, redacted)
 	}
-	// Security hardening: only allow a loopback proxy. This prevents accidental
-	// cross-machine proxying of credentials/traffic.
-	if u.Hostname() != "127.0.0.1" {
-		return nil, fmt.Errorf("invalid %s %q: host must be 127.0.0.1", envvars.CliProxyAddress, redacted)
+	// Security hardening: credentials must only transit a loopback proxy or a host
+	// the operator named explicitly. Install-time provisioning writes both the
+	// address and that host, so an accidental or injected config cannot redirect
+	// credential traffic to an unrelated machine.
+	if !proxyHostAllowed(u.Hostname(), c.AllowedHosts) {
+		return nil, fmt.Errorf("invalid %s %q: host %q is not loopback and not listed in %s",
+			envvars.CliProxyAddress, redacted, u.Hostname(), envvars.CliProxyAllowedHosts)
 	}
 	if u.Port() == "" {
 		return nil, fmt.Errorf("invalid %s %q: explicit port is required", envvars.CliProxyAddress, redacted)
@@ -223,6 +247,38 @@ func (c *Config) proxyURL() (*url.URL, error) {
 	return u, nil
 }
 
+// proxyHostAllowed reports whether the fixed proxy may point at host. Loopback is
+// always allowed; anything else must be named by the operator through
+// CliProxyAllowedHosts (exact host, or "*.suffix" for subdomains).
+func proxyHostAllowed(host string, allowed []string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	switch host {
+	case "127.0.0.1", "::1", "localhost":
+		return true
+	}
+	for _, entry := range allowed {
+		entry = strings.ToLower(strings.TrimSpace(entry))
+		if entry == "" {
+			continue
+		}
+		if entry == host {
+			return true
+		}
+		if suffix, ok := strings.CutPrefix(entry, "*."); ok && strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// mergedNoProxy combines every exclusion source that already describes this
+// machine: the OS proxy bypass list, then NO_PROXY. A "*" in any source disables
+// proxying entirely (see joinNoProxy).
+func (c *Config) mergedNoProxy() string {
+	merged := strings.TrimSpace(systemProxyExclusionsSource())
+	return joinNoProxy(merged, noProxyEnv())
+}
+
 // ApplyToTransport clones base and applies proxy plugin settings to the clone.
 // Caller owns the returned *http.Transport.
 func (c *Config) ApplyToTransport(base *http.Transport) (*http.Transport, error) {
@@ -235,7 +291,15 @@ func (c *Config) ApplyToTransport(base *http.Transport) (*http.Transport, error)
 	}
 
 	t := base.Clone()
-	t.Proxy = http.ProxyURL(u) // fixed proxy overrides environment proxy vars
+	// Fixed proxy overrides environment proxy vars, but internal hosts that the
+	// operator already excludes (WinINET ProxyOverride, NO_PROXY) stay direct:
+	// on a field machine the corporate proxy cannot reach the internal package
+	// registry, so proxying it would turn a cache-miss lookup into a hang.
+	t.Proxy = systemProxyFunc(systemProxySettings{
+		HTTPProxy:  u.String(),
+		HTTPSProxy: u.String(),
+		NoProxy:    c.mergedNoProxy(),
+	})
 	if err := applyExtraRootCA(t, c.CAPath); err != nil {
 		return nil, err
 	}
