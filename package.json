@@ -1,12 +1,12 @@
 {
-  "name": "@larksuite/cli",
-  "version": "1.0.101",
-  "description": "The official CLI for Lark/Feishu open platform",
+  "name": "lark-cli-tk",
+  "version": "1.0.102",
+  "description": "Lark/Feishu CLI community build with Windows system-proxy support",
   "bin": {
     "lark-cli": "scripts/run.js"
   },
   "scripts": {
-    "postinstall": "node scripts/install.js",
+    "postinstall": "node scripts/ensure-binary.js",
     "release:check": "node scripts/release-preflight.js"
   },
   "os": [
@@ -22,16 +22,13 @@
   "engines": {
     "node": ">=16"
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/larksuite/cli.git"
-  },
   "license": "MIT",
   "files": [
+    "bin",
+    "scripts/run.js",
+    "scripts/ensure-binary.js",
     "scripts/install.js",
     "scripts/install-wizard.js",
-    "scripts/run.js",
-    "checksums.txt",
     "CHANGELOG.md"
   ],
   "dependencies": {
