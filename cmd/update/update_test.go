@@ -956,7 +956,7 @@ func TestUpdateNpmVerifyFail_JSON_NoRestoreHintWhenBackupUnavailable(t *testing.
 	if strings.Contains(out, "previous version has been restored") {
 		t.Errorf("should not claim restore when no backup is available, got: %s", out)
 	}
-	if !strings.Contains(out, "npm install -g @larksuite/cli@2.0.0") {
+	if !strings.Contains(out, "npm install -g "+selfupdate.NpmPackage+"@2.0.0") {
 		t.Errorf("expected manual reinstall command in hint, got: %s", out)
 	}
 	if !strings.Contains(out, "skills will not be synced") {

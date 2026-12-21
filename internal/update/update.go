@@ -11,12 +11,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/larksuite/cli/errs"
 	"github.com/larksuite/cli/internal/core"
 	"github.com/larksuite/cli/internal/distribution"
+	"github.com/larksuite/cli/internal/selfupdate"
 	"github.com/larksuite/cli/internal/transport"
 	"github.com/larksuite/cli/internal/urlrewrite"
 	"github.com/larksuite/cli/internal/validate"
@@ -25,7 +27,6 @@ import (
 )
 
 const (
-	registryURL  = "https://registry.npmjs.org/@larksuite/cli/latest"
 	cacheTTL     = 24 * time.Hour
 	fetchTimeout = 15 * time.Second
 	stateFile    = "update-state.json"
@@ -227,8 +228,21 @@ type npmLatestResponse struct {
 	Version string `json:"version"`
 }
 
+// registryURL is the metadata endpoint for the package this build updates from.
+// It must track selfupdate.NpmPackage/NpmRegistry: the version check and the
+// install target have to name the same package, or `lark-cli update` reports a
+// version it can never install. Registrys answer /<package>/latest with
+// {"version": ...}, the shape decoded below.
+func registryURL() string {
+	base := selfupdate.NpmRegistry
+	if base == "" {
+		base = "https://registry.npmjs.org"
+	}
+	return strings.TrimRight(base, "/") + "/" + selfupdate.NpmPackage + "/latest"
+}
+
 func fetchLatestVersion(ctx context.Context) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlrewrite.Rewrite(registryURL), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlrewrite.Rewrite(registryURL()), nil)
 	if err != nil {
 		return "", err
 	}

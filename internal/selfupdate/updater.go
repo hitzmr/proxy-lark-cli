@@ -39,8 +39,22 @@ const (
 )
 
 const (
-	NpmPackage = "@larksuite/cli"
+	// NpmPackage is the npm package this build updates itself from. It is
+	// deliberately unscoped and distinct from the upstream @larksuite/cli (whose
+	// binary would silently replace this fork on the next `lark-cli update`) and
+	// from the third-party unscoped "lark-cli" placeholder.
+	NpmPackage = "lark-cli-tk"
 )
+
+// NpmRegistry is the registry that serves NpmPackage. Empty means "use the
+// registry the local npm/pnpm configuration already points at", which is the
+// public npm default and also the right behavior for a mirrored fleet.
+//
+// Release builds may pin it, and must do so with -ldflags rather than by editing
+// this default, so the published source stays registry-neutral:
+//
+//	-X github.com/larksuite/cli/internal/selfupdate.NpmRegistry=https://npm.example.com/mirror
+var NpmRegistry = ""
 
 const (
 	npmInstallTimeout      = 10 * time.Minute
@@ -233,7 +247,16 @@ func containsPnpmMarker(p string) bool {
 	return false
 }
 
-// RunNpmInstall executes npm install -g @larksuite/cli@<version>.
+// registryArgs returns the explicit --registry flag for the package manager, or
+// nothing when this build leaves registry selection to npm's own configuration.
+func registryArgs() []string {
+	if NpmRegistry == "" {
+		return nil
+	}
+	return []string{"--registry=" + NpmRegistry}
+}
+
+// RunNpmInstall executes npm install -g <package>@<version>.
 func (u *Updater) RunNpmInstall(version string) *NpmResult {
 	if u.NpmInstallOverride != nil {
 		return u.NpmInstallOverride(version)
@@ -246,7 +269,8 @@ func (u *Updater) RunNpmInstall(version string) *NpmResult {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), npmInstallTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, npmPath, "install", "-g", NpmPackage+"@"+version)
+	args := []string{"install", "-g", NpmPackage + "@" + version}
+	cmd := exec.CommandContext(ctx, npmPath, append(args, registryArgs()...)...)
 	cmd.Stdout = &r.Stdout
 	cmd.Stderr = &r.Stderr
 	r.Err = cmd.Run()
@@ -256,7 +280,7 @@ func (u *Updater) RunNpmInstall(version string) *NpmResult {
 	return r
 }
 
-// RunPnpmInstall executes pnpm add -g @larksuite/cli@<version>.
+// RunPnpmInstall executes pnpm add -g <package>@<version>.
 func (u *Updater) RunPnpmInstall(version string) *NpmResult {
 	if u.PnpmInstallOverride != nil {
 		return u.PnpmInstallOverride(version)
@@ -269,7 +293,8 @@ func (u *Updater) RunPnpmInstall(version string) *NpmResult {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), npmInstallTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, pnpmPath, "add", "-g", NpmPackage+"@"+version)
+	args := []string{"add", "-g", NpmPackage + "@" + version}
+	cmd := exec.CommandContext(ctx, pnpmPath, append(args, registryArgs()...)...)
 	cmd.Stdout = &r.Stdout
 	cmd.Stderr = &r.Stderr
 	r.Err = cmd.Run()

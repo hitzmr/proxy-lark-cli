@@ -93,6 +93,15 @@ type UpdateOptions struct {
 	SkillsLayout string
 }
 
+// registryFlagHint renders the optional --registry suffix shown in help text, so a
+// build that leaves registry selection to npm does not advertise a flag it omits.
+func registryFlagHint() string {
+	if selfupdate.NpmRegistry == "" {
+		return ""
+	}
+	return " --registry=" + selfupdate.NpmRegistry
+}
+
 // NewCmdUpdate creates the update command.
 func NewCmdUpdate(f *cmdutil.Factory) *cobra.Command {
 	opts := &UpdateOptions{Factory: f}
@@ -100,18 +109,22 @@ func NewCmdUpdate(f *cmdutil.Factory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Update lark-cli and its managed Skills",
-		Long: `Update lark-cli using the active update source.
+		// NpmPackage is the fork's own package: this build updates from the fork,
+		// not from upstream @larksuite/cli. A pinned registry is only mentioned when
+		// the build actually pins one.
+		Long: fmt.Sprintf(`Update lark-cli using the active update source.
 
 Detects the installation method automatically:
   - configured distribution: installs checksum-verified CLI and Skills artifacts
-  - npm install:  runs npm install -g @larksuite/cli@<version>
-  - pnpm install: runs pnpm add -g @larksuite/cli@<version>
+  - npm install:  runs npm install -g %[1]s@<version>%[2]s
+  - pnpm install: runs pnpm add -g %[1]s@<version>%[2]s
   - manual/other: shows GitHub Releases download URL
 
 Use --json for structured output (for AI agents and scripts).
 Use --check to only check for updates without installing.
 
 The skill name "lark-suite" is reserved for CLI-managed suite layout.`,
+			selfupdate.NpmPackage, registryFlagHint()),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return updateRunWithContext(cmd.Context(), opts)
 		},

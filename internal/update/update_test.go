@@ -277,7 +277,7 @@ func TestFetchLatestVersionRewritesRegistryAndUsesExternalClass(t *testing.T) {
 	if interceptor.calls != 1 || receivedHeader != "1" {
 		t.Fatalf("external route = calls %d, header %q; want 1, %q", interceptor.calls, receivedHeader, "1")
 	}
-	if receivedURL != "https://registry.example.test/@larksuite/cli/latest" {
+	if receivedURL != "https://registry.example.test/lark-cli-tk/latest" {
 		t.Fatalf("registry URL = %q, want rewritten CLI-owned URL", receivedURL)
 	}
 }
